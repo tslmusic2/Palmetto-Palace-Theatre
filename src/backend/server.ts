@@ -1,9 +1,9 @@
 import express from 'express'
 import cors from 'cors'
 import { authRouter } from './routers/authRoutes.ts'
-import { eventRouter } from './routers/eventRoutes.ts'
-import { orderRouter } from './routers/orderRoutes.ts'
-import { ticketRouter } from './routers/ticketRoutes.ts'
+import { eventsRouter } from './routers/eventsRoutes.ts'
+import { ordersRouter } from './routers/ordersRoutes.ts'
+import { ticketsRouter } from './routers/ticketsRoutes.ts'
 
 
 const app = express()
@@ -14,9 +14,9 @@ app.use(express.json())
 
 
 app.use('/api/auth', authRouter)
-app.use('/api/event', eventRouter)
-app.use('/api/order', orderRouter)
-app.use('/api/ticket', ticketRouter)
+app.use('/api/events', eventsRouter)
+app.use('/api/orders', ordersRouter)
+app.use('/api/tickets', ticketsRouter)
 
 
 app.listen(PORT, () => console.log(`Connected on port: ${PORT}`))
