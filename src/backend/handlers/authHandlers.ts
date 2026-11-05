@@ -1,65 +1,38 @@
 import session from 'express-session'
 import bcrypt from 'bcryptjs'
-import validator from 'validator'
 import type { Request, Response } from 'express'
-import isEmail from 'validator/lib/isEmail.js'
+import type { UserInfo } from '../types/types.ts'
 import { db } from '../data/database.ts'
 import { validateReqBody } from '../middleware/validateReqBody.ts'
+import { validateReqPwEmail } from '../middleware/validateReqPWEmail.ts'
 
 
 export async function registerUser(req:Request, res:Response):Promise<void> {
 
-    const body:unknown = req.body
-
-    if (!validateReqBody(body)) {
-        res.status(400).json({message: 'request must be a valid JSON object'})
-        return
-    }
-
-
-    const {email, password} = body
-
-    //test for allowed fields
-
-    if (typeof email !== 'string' && typeof password !== 'string') {
-        res.status(400).json({message: 'email and password must be strings'})
-        return
-    }
-
-    const normalizedEmail = email.trim().toLowerCase()
-
-    //validate email 
-    if (!validator.isEmail(normalizedEmail)) {
-        res.status(400).json({message: 'email must be a valid email address'})
+    const validData = validateReqPwEmail(req.body) 
+    
+    if (validData.valid === false){
+        res.status(400).json({message: validData.message})
         return
     }
     
-    //password, 
-    if (
-        bcrypt.truncates(password) || 
-        password.length > 70 ||
-        password.length < 8
-    ) {
-        res.status(400).json({message: 'Password must be 8-70 characters and no more than 72 UTF-8 bytes'})
-        return
-    }
+    
+    const {email, password} = validData
 
 
-    const passwordHash = bcrypt.hash(password, 10)
-
-
-    //add to database.  if it violates the unique constraint throw error
     try {
+        const passwordHash = await bcrypt.hash(password, 10)
 
         await db.run(`
             INSERT INTO users (email, password_hash)
             VALUES (?, ?)  
             `, [email, passwordHash])
 
-        res.status(201).json({message: 'Registration was successful', userEmail: normalizedEmail})
+        res.status(201).json({message: 'Registration was successful', userEmail: email})
 
     } catch(err) {
 
+    console.error('Registration error:', err)
         if (err instanceof Error &&
             'code' in err &&
             err.code === 'SQLITE_CONSTRAINT' &&
@@ -79,12 +52,81 @@ export async function registerUser(req:Request, res:Response):Promise<void> {
 
 
 
-export async function loginUser() {
+export async function loginUser(req:Request, res:Response):Promise<void> {
     
+
+    const validationData = validateReqPwEmail(req.body)
+    if (validationData.valid === false) {
+        res.status(400).json({message: validationData.message})
+        return
+    }
+
+    const {email, password} = validationData
+
+
+    try {
+
+        const userInfo = await db.get<UserInfo>(`
+            SELECT * FROM users
+            WHERE email = ?  
+            `, [email])
+
+        if (!userInfo) {
+            res.status(401).json({message: 'Invalid Credentials'})
+            return
+        }
+
+        const userPassword = await bcrypt.compare(password, userInfo.password_hash)
+
+        if (!userPassword) {
+            res.status(401).json({message: 'Invalid Credentials'})
+            return
+        }
+
+        req.session.regenerate((err) => {
+
+            if (err) {
+                console.error(err)
+                res.status(500).json({message: 'Failed to regenerate session'})
+                return
+            }
+
+            req.session.userId = userInfo.id
+            req.session.role = userInfo.role
+
+            req.session.save((err) => {
+                if (err) {
+                    console.error(err)
+                    res.status(500).json({message: 'Failed to save session'})
+                    return   
+                }
+
+                res.json({message: 'You are Logged In'})
+            })
+        })
+
+        
+    } catch(err) {
+        console.error(err)
+        res.status(500).json({message: 'Internal Server Error'})
+        return
+    }
 }
 
 
 
-export async function logoutUser() {
+export function logoutUser(req:Request, res:Response):void {
     
+    req.session.destroy((err) => {
+        if (err) {
+            res.status(500).json({message: 'Failed to end session'})
+            return
+        }
+
+        res.clearCookie('connect.sid')
+        res.json({message: 'You are now logged out'})
+    }) 
+
+    
+
 }

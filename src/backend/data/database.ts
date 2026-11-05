@@ -10,3 +10,15 @@ export const db = await open({
 })
 
 await db.exec('PRAGMA foreign_keys = ON')
+
+
+export async function openDatabase() {
+    const connection = await open({
+        filename: path.join(import.meta.dirname, 'ticketing.db'),
+        driver: sqlite3.Database
+    })
+
+    await db.exec('PRAGMA foreign_keys = ON')
+
+    return connection
+}

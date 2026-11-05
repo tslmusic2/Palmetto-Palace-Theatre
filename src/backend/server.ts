@@ -1,4 +1,5 @@
 import express from 'express'
+import session from 'express-session'
 import cors from 'cors'
 import { authRouter } from './routers/authRoutes.ts'
 import { eventsRouter } from './routers/eventsRoutes.ts'
@@ -11,6 +12,22 @@ const PORT = 8000
 
 app.use(cors())
 app.use(express.json())
+
+const sessionSecret = process.env.SESSION_SECRET	
+if (!sessionSecret) {	
+    throw new Error('SESSION_SECRET is not configured')	
+}	
+app.use(session({	
+    secret: sessionSecret,	
+    resave: false,	
+    saveUninitialized: false,	
+    cookie: {	
+        httpOnly: true,
+        secure: false,
+        sameSite: 'lax',
+        maxAge: 1000 * 60 * 60 * 2
+    }	
+}))	
 
 
 app.use('/api/auth', authRouter)
