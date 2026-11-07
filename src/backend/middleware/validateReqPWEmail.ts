@@ -1,11 +1,10 @@
 import bcrypt from 'bcryptjs'
 import validator from 'validator'
-import type { Request, Response } from 'express'
 import { validateReqBody } from '../middleware/validateReqBody.ts'
-import type { ValidationResult } from '../types/types.ts'
+import type { ValidateEmailPwResult } from '../types/types.ts'
 
 
-export function validateReqPwEmail(data:unknown):ValidationResult {
+export function validateReqPwEmail(data:unknown):ValidateEmailPwResult {
 
 
 

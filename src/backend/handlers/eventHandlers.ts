@@ -1,8 +1,9 @@
 import type { Request, Response } from 'express'
 import { db } from '../data/database.ts'
 import { openDatabase } from '../data/database.ts'
-import type { Event, EventInfo, TicketTiers, NewEvent } from '../types/types.ts'
+import type { Event, EventInfo, TicketTiers, CompleteEvent } from '../types/types.ts'
 import { validateReqBody } from '../middleware/validateReqBody.ts'
+import { validateEventFields } from '../middleware/validateEventFields.ts'
 import validator from 'validator'
 
 
@@ -113,8 +114,7 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
         expected_end_time,
         capacity, 
         vip_section_capacity, 
-        status
-        
+        status 
     } = body
 
     const keys = Object.keys(body)
@@ -124,7 +124,16 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
 
     //validate each item in body 
     const requiredFields = ['show_name', 'start_time', 'doors_at', 'expected_end_time']
-    const allowedFields = ['show_name', 'description', 'start_time', 'doors_at', 'expected_end_time', 'capacity', 'vip_section_capacity', 'status' ]
+    const allowedFields = [
+        'show_name', 
+        'description', 
+        'start_time', 
+        'doors_at', 
+        'expected_end_time', 
+        'capacity', 
+        'vip_section_capacity', 
+        'status' 
+    ]
            
             //checks required fields
     for (const field of requiredFields) {
@@ -141,7 +150,7 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
         }
     }
 
-
+//===================================
     //'show_name', 
     if (!show_name || typeof show_name !== 'string' || show_name.trim().length === 0) {
         res.status(400).json({message: 'show_name must be a non empty string'})
@@ -164,12 +173,12 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
         return
     }
     
-
+//===========THIS STAYS HERE========================
     if (doors_at >= start_time || start_time >= expected_end_time) {
         res.status(400).json({message: 'doors_at must be before start_time and start_time must be before expected_time'})
         return
     }
-    //--------------------------------------------------
+//--------------------------------------------------
     
     // 'description', 
     if (description !== undefined && description !== null) {
@@ -205,6 +214,7 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
         }
     }
 
+    //-----------THIS STAYS HERE---------------------
     const finalCapacity = capacity === undefined ? 2000 : capacity
     const finalVipCapacity = vip_section_capacity === undefined ? 200 : vip_section_capacity
 
@@ -212,6 +222,7 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
         res.status(400).json({message: 'vip_section_capacity must be less than or equal to the capacity'})
         return
     }
+    //----------------------------------------------------
 
     // 'status'
     if (status !== undefined) {
@@ -225,7 +236,7 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
             return
         }
     }
-   
+ //================================  
     
     const addEventDb = await openDatabase()
     let transactionStarted = false
@@ -290,9 +301,259 @@ export async function addEvent(req:Request, res:Response):Promise<void> {
 }
 
 
+
+
+
 //-----------------Update Event---------------------------------
 export async function updateEvent(req:Request, res:Response):Promise<void> {
     
+    const eventId = Number(req.params.id)
+    const body:unknown = req.body
+
+
+    //validations   eventId
+    if (!Number.isSafeInteger(eventId) || eventId < 1) {
+        res.status(400).json({message: 'eventId must be an integer greater than 0'})
+        return
+    }
+
+    
+
+
+    const validationResult = validateEventFields(body)
+    if (validationResult.valid === false) {
+        res.status(400).json({message: validationResult.message})
+        return
+    }
+    const validatedBody = validationResult.data
+
+    const bodyKeys = Object.keys(validatedBody)
+    const allowedFields = [
+        'show_name', 
+        'description', 
+        'start_time', 
+        'doors_at', 
+        'expected_end_time', 
+        'capacity', 
+        'vip_section_capacity', 
+        'status' 
+    ]
+
+    //check req only includes valid allowed fields
+    for (const field of bodyKeys) {
+        if (!allowedFields.includes(field)) {
+            res.status(400).json({message: `${field} is not an allowed field`})
+            return
+        }
+    }
+
+    //checks that req has at least 1 valid field 
+    if (bodyKeys.length === 0) {
+        res.status(400).json({message: 'at least 1 allowed field must be supplied'})
+        return
+    }
+
+
+    const queryFields = bodyKeys.map(field => `${field} = ?`)
+    const values = Object.values(validatedBody)
+
+    const connection = await openDatabase()
+    let transactionStarted = false
+
+    try {
+
+        await connection.exec('BEGIN IMMEDIATE')
+        transactionStarted = true
+
+        const event = await connection.get<CompleteEvent>(
+            `SELECT * FROM events
+            WHERE id = ?
+            `, [eventId])
+
+        if (event === undefined) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(404).json({message: 'event not found'})
+            return
+        }
+         
+        if (event.status === 'completed' || event.status === 'cancelled') {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'A completed or cancelled event cannot be modified'})
+            return
+        }
+
+
+
+        const newEvent = {...event, ...validatedBody}
+        
+        if (event.status === 'draft') {
+            if (newEvent.status === 'completed') {
+                await connection.exec('ROLLBACK')
+                transactionStarted = false
+                res.status(409).json({message: 'A draft event cannot be marked as completed'})
+                return
+            }
+        }
+
+        if (event.status === 'on_sale') {
+            if (newEvent.status === 'draft') {
+                await connection.exec('ROLLBACK')
+                transactionStarted = false
+                res.status(409).json({message: 'An on_sale event cannot return to draft'})
+                return
+            }
+        }
+
+        if (
+            newEvent.doors_at >= newEvent.start_time || 
+            newEvent.start_time >= newEvent.expected_end_time
+        ) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'doors_at must be prior to start_time and start_time must be prior to expected_end_time'})
+            return
+        }
+
+        if (newEvent.vip_section_capacity > newEvent.capacity) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'vip_section_capacity cannot exceed capacity'})
+            return
+        }
+
+    
+        const conflictingEvent = await connection.get<{id:number}>(`
+            SELECT id FROM events
+            WHERE id != ?
+            AND status != 'cancelled'
+            AND doors_at < ?
+            AND expected_end_time > ?
+            LIMIT 1;
+            `, [eventId, newEvent.expected_end_time, newEvent.doors_at])
+
+        if (conflictingEvent !== undefined) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'An event is already scheduled for that time'})
+            return
+        }
+//======================WORKING ON THIS SECTION==================================================
+    //I need totelTicketsSold  && vipTicketsSold
+        const ticketsSold = await connection.get<{
+            totalTicketsSold:number, vipTicketsSold:number}>(`
+            SELECT COALESCE(SUM(OI.quantity), 0) AS totalTicketsSold,
+
+                COALESCE(SUM(
+                    CASE
+                        WHEN TT.tier_type IN ('vip', 'backstage_vip')
+                        THEN OI.quantity
+                        ELSE 0
+                    END
+                ), 0) AS vipTicketsSold
+
+            FROM order_items OI
+            JOIN ticket_tiers TT ON OI.ticket_tier_id = TT.id
+            WHERE TT.event_id = ?;
+            `, [eventId])
+
+        if (ticketsSold === undefined) {
+            throw new Error('Failed to retrieve ticket sales')
+        }
+
+
+        if (ticketsSold.totalTicketsSold > newEvent.capacity) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'Tickets already sold exceeds new capacity'})
+            return
+        }
+
+        if (ticketsSold.vipTicketsSold > newEvent.vip_section_capacity) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'Tickets already sold exceeds new vip_section_capacity'})
+            return
+        }
+
+        const tierCapacities = await connection.get<{
+            totalAllocated: number
+            vipAllocated: number
+            tierCount: number
+        }>(`
+            SELECT COALESCE(SUM(capacity), 0) AS totalAllocated,
+                COALESCE(SUM(
+                    CASE
+                        WHEN tier_type IN ('vip', 'backstage_vip')
+                        THEN capacity
+                        ELSE 0
+                    END
+                ), 0) AS vipAllocated,
+                COUNT(*) AS tierCount
+            FROM ticket_tiers
+            WHERE event_id = ?
+        `, [eventId])
+
+        if (tierCapacities === undefined) {
+            throw new Error('Failed to retrieve ticket tier capacities')
+        }
+
+        if (tierCapacities.totalAllocated > newEvent.capacity) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'Tickets allocation is more than the event capacity'})
+            return
+        }
+
+        if (tierCapacities.vipAllocated > newEvent.vip_section_capacity) {
+            await connection.exec('ROLLBACK')
+            transactionStarted = false
+            res.status(409).json({message: 'vip ticket allocation is more than the capacity '})
+            return
+        }
+
+
+        //==============-----================---------=============------------===========-------=========
+
+        const updatedEvent = await connection.run(`
+            UPDATE events
+            SET ${queryFields.join(', ')}
+            WHERE id = ?
+            `, [...values,  eventId])
+
+        if (updatedEvent.changes !== 1) {
+            throw new Error('Failed to update event')
+        }
+
+            await connection.exec('COMMIT')
+            transactionStarted = false
+            res.json({message: 'Update was successful'})  
+
+
+    } catch(err) {
+       console.error('Error updating event:',err)
+       
+        if (transactionStarted) {
+            try {
+                await connection.exec('ROLLBACK')
+                transactionStarted = false
+            } catch(rollbackErr) {
+                console.error('Rollback failed:', rollbackErr)
+            }
+
+        }
+
+        res.status(500).json({message: 'Internal Server Error'})
+
+    } finally {
+        try {
+            await connection.close()
+        } catch(closeError) {
+            console.error('failed to close connection', closeError)
+        }
+    }
+
 }
 
 
